@@ -1101,14 +1101,15 @@ goodix_send_preset_psk_write (FpDevice *dev, guint32 flags, guint8 *psk,
       cb_info->user_data = user_data;
 
       goodix_send_protocol (dev, GOODIX_CMD_PRESET_PSK_WRITE, payload,
-                            sizeof (payload) + length, g_free, TRUE, GOODIX_TIMEOUT,
-                            TRUE, goodix_receive_preset_psk_write, cb_info);
+                            sizeof (GoodixPresetPsk) + length, g_free, TRUE,
+                            GOODIX_TIMEOUT, TRUE,
+                            goodix_receive_preset_psk_write, cb_info);
       return;
     }
 
   goodix_send_protocol (dev, GOODIX_CMD_PRESET_PSK_WRITE, payload,
-                        sizeof (payload) + length, g_free, TRUE, GOODIX_TIMEOUT,
-                        TRUE, NULL, NULL);
+                        sizeof (GoodixPresetPsk) + length, g_free, TRUE,
+                        GOODIX_TIMEOUT, TRUE, NULL, NULL);
 }
 
 void
