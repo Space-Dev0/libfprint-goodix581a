@@ -37,6 +37,19 @@ struct _FpiDeviceGoodixTlsClass
   gint               interface;
   guint8             ep_in;
   guint8             ep_out;
+
+  /* Size of the bulk-IN URB used by the read loop. 0 uses the default
+   * GOODIX_EP_IN_MAX_BUF_SIZE. Windows submits 32 KiB URBs for the GM168, and
+   * some hosts only complete a transfer on a short packet, so a device that
+   * pads to the URB size can stall a larger request.
+   */
+  guint32            ep_in_max_buf;
+
+  /* Timeout for an image read (0x20) in milliseconds. 0 uses GOODIX_TIMEOUT.
+   * The image arrives over TLS after the MCU acknowledges 0x20, so it needs
+   * more time than a plain command on slow hosts.
+   */
+  guint              image_timeout;
 };
 
 typedef struct __attribute__((__packed__)) _GoodixCallbackInfo

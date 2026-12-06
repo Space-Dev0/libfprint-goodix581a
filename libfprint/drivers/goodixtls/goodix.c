@@ -490,11 +490,12 @@ goodix_receive_data (FpDevice *dev)
   FpiUsbTransfer *transfer = fpi_usb_transfer_new (dev);
   FpiDeviceGoodixTlsPrivate *priv =
     fpi_device_goodixtls_get_instance_private (self);
+  const guint32 max_buf =
+    class->ep_in_max_buf ? class->ep_in_max_buf : GOODIX_EP_IN_MAX_BUF_SIZE;
 
   transfer->short_is_error = FALSE;
 
-  fpi_usb_transfer_fill_bulk (transfer, class->ep_in,
-                              GOODIX_EP_IN_MAX_BUF_SIZE);
+  fpi_usb_transfer_fill_bulk (transfer, class->ep_in, max_buf);
 
   fpi_usb_transfer_submit (transfer, 0, priv->transfer_cancel_tkn,
                            goodix_receive_data_cb, NULL);
@@ -628,6 +629,9 @@ void
 goodix_send_mcu_get_image (FpDevice *dev, const guint8 *payload, guint16 payload_len,
                            GoodixImageCallback callback, gpointer user_data)
 {
+  FpiDeviceGoodixTlsClass *class = FPI_DEVICE_GOODIXTLS_GET_CLASS (dev);
+  const guint timeout =
+    class->image_timeout ? class->image_timeout : GOODIX_TIMEOUT;
   GoodixDefault def_payload = {.unused_flags = 0x01};
   const guint8 *p = payload ? payload : (const guint8 *) &def_payload;
   guint16 plen = payload ? payload_len : sizeof (def_payload);
@@ -641,13 +645,13 @@ goodix_send_mcu_get_image (FpDevice *dev, const guint8 *payload, guint16 payload
       cb_info->user_data = user_data;
 
       goodix_send_protocol (dev, GOODIX_CMD_MCU_GET_IMAGE, p,
-                            plen, NULL, TRUE, GOODIX_TIMEOUT, TRUE,
+                            plen, NULL, TRUE, timeout, TRUE,
                             goodix_receive_default, cb_info);
       return;
     }
 
   goodix_send_protocol (dev, GOODIX_CMD_MCU_GET_IMAGE, p,
-                        plen, NULL, TRUE, GOODIX_TIMEOUT, TRUE,
+                        plen, NULL, TRUE, timeout, TRUE,
                         NULL, NULL);
 }
 
