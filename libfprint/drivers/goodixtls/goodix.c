@@ -58,6 +58,10 @@ typedef struct
 
   GCancellable       *transfer_cancel_tkn;
   gboolean            inited;
+
+  /* PSK selected for the next handshake, see goodix_set_tls_psk(). */
+  guint8              tls_psk[32];
+  guint16             tls_psk_len;
 } FpiDeviceGoodixTlsPrivate;
 
 G_DEFINE_ABSTRACT_TYPE_WITH_PRIVATE (FpiDeviceGoodixTls, fpi_device_goodixtls,
@@ -1514,6 +1518,27 @@ goodix_tls_ready (GoodixTlsServer *server, GError *err, gpointer dev)
 }
 
 void
+goodix_set_tls_psk (FpDevice *dev, const guint8 *psk, guint16 length)
+{
+  FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
+  FpiDeviceGoodixTlsPrivate *priv =
+    fpi_device_goodixtls_get_instance_private (self);
+
+  g_return_if_fail (length <= sizeof (priv->tls_psk));
+
+  if (length == 0)
+    {
+      memset (priv->tls_psk, 0, sizeof (priv->tls_psk));
+      priv->tls_psk_len = 0;
+      return;
+    }
+
+  g_return_if_fail (psk != NULL);
+  memcpy (priv->tls_psk, psk, length);
+  priv->tls_psk_len = length;
+}
+
+void
 goodix_tls_init (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
 {
   fp_dbg ("Starting up goodix tls server");
@@ -1529,6 +1554,7 @@ goodix_tls_init (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
   priv->tls_ready_callback->user_data = user_data;
   GoodixTlsServer *s = priv->tls_hop;
   s->user_data = self;
+  goodix_tls_server_set_psk (s, priv->tls_psk, priv->tls_psk_len);
   GError *err = NULL;
   if (!goodix_tls_server_init (priv->tls_hop, &err))
     {

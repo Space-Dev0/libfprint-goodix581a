@@ -55,7 +55,8 @@ tls_server_psk_server_callback (SSL           *ssl,
                                 unsigned char *psk,
                                 unsigned int   max_psk_len)
 {
-  const int len = 32;
+  GoodixTlsServer *self = SSL_get_app_data (ssl);
+  const unsigned int len = 32;
 
   fp_dbg ("PSK WANTED %d, identity=%s, cipher=%s", max_psk_len,
           identity ? identity : "(null)",
@@ -66,11 +67,32 @@ tls_server_psk_server_callback (SSL           *ssl,
       return 0;
     }
 
-  // zero out the psk
-  for (int n = 0; n != len; ++n)
-    psk[n] = 0;
+  if (self && self->psk_len == len)
+    memcpy (psk, self->psk, len);
+  else
+    memset (psk, 0, len);
 
   return len;
+}
+
+void
+goodix_tls_server_set_psk (GoodixTlsServer *self,
+                           const guint8    *psk,
+                           guint16          length)
+{
+  g_return_if_fail (self != NULL);
+  g_return_if_fail (length <= sizeof (self->psk));
+
+  if (length == 0)
+    {
+      memset (self->psk, 0, sizeof (self->psk));
+      self->psk_len = 0;
+      return;
+    }
+
+  g_return_if_fail (psk != NULL);
+  memcpy (self->psk, psk, length);
+  self->psk_len = length;
 }
 
 static SSL_CTX *
@@ -328,6 +350,7 @@ goodix_tls_server_init (GoodixTlsServer *self, GError **error)
     }
   self->ssl_layer = SSL_new (self->ssl_ctx);
   tls_config_ssl (self->ssl_layer);
+  SSL_set_app_data (self->ssl_layer, self);
   SSL_set_fd (self->ssl_layer, self->sock_fd);
 
   self->serve_thread_started = TRUE;

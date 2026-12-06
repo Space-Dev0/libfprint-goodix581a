@@ -574,6 +574,21 @@ void goodix_read_tls (FpDevice         *dev,
                       gpointer          user_data);
 
 /**
+ * @brief Select the PSK used for the next TLS handshake
+ *
+ * Device drivers that can read the sensor's PSK (or a digest identifying it)
+ * use this to hand OpenSSL the matching key. Passing length 0 restores the
+ * legacy all-zero key.
+ *
+ * @param dev
+ * @param psk key bytes, may be NULL when length is 0
+ * @param length key length, at most 32
+ */
+void goodix_set_tls_psk (FpDevice     *dev,
+                         const guint8 *psk,
+                         guint16       length);
+
+/**
  * @brief Initialise TLS with the device. Performs handshaking and such for you
  *
  * @param dev

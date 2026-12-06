@@ -52,7 +52,28 @@ typedef struct _GoodixTlsServer
    */
   gint      handshake_state;
   gchar     handshake_error[256];
+
+  /* TLS PSK for this handshake. A device driver can set the key it read
+   * from the sensor; when psk_len is 0 the legacy all-zero key is used.
+   */
+  guint8    psk[32];
+  guint16   psk_len;
 } GoodixTlsServer;
+
+/**
+ * @brief Select the PSK used for the next TLS handshake
+ *
+ * Devices such as the GM168 expose a digest of their stored PSK, so the
+ * driver can pick the matching key instead of assuming the all-zero key.
+ * Passing length 0 restores the legacy all-zero key.
+ *
+ * @param self server context
+ * @param psk key bytes, may be NULL when length is 0
+ * @param length key length, at most 32
+ */
+void goodix_tls_server_set_psk (GoodixTlsServer *self,
+                                const guint8    *psk,
+                                guint16          length);
 
 /**
  * @brief Initalise the server
