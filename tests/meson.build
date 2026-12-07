@@ -210,6 +210,7 @@ if 'goodixtls581a' in drivers
     test_goodix581a_layout = executable('test-goodix581a-frame-layout',
         'test-goodix581a-frame-layout.c',
         dependencies: libfprint_private_dep,
+        link_with: libfprint_drivers,
         c_args: common_cflags,
     )
     test('goodix581a-frame-layout',
