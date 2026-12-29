@@ -165,6 +165,38 @@ static const Goodix581aPskCandidate goodix_581a_psk_candidates[] = {
   { "erased-flash", goodix_581a_psk_erased, sizeof (goodix_581a_psk_erased) },
 };
 
+/* Factory and Windows-paired units store a random per-device PSK that the
+ * sensor exposes only as SHA256(PSK). It can be recovered read-only from the
+ * sensor's own sealed key area (see the goodix-gm168sec recovery work) and
+ * written to this root-only file. When the live digest is not one of the
+ * built-in candidates, load that key and use it only if its SHA256 matches
+ * the digest the sensor just reported, so a stale or wrong file can never be
+ * handed to the TLS handshake.
+ */
+#define GOODIX_581A_PSK_FILE "/etc/goodix-581a/psk.bin"
+
+static gboolean
+goodix_581a_load_recovered_psk (const gchar *want_digest,
+                                guint8       out[32])
+{
+  g_autofree gchar *contents = NULL;
+  g_autofree gchar *got_digest = NULL;
+  gsize len = 0;
+
+  if (!g_file_get_contents (GOODIX_581A_PSK_FILE, &contents, &len, NULL))
+    return FALSE;
+  if (len != 32)
+    return FALSE;
+
+  got_digest = g_compute_checksum_for_data (G_CHECKSUM_SHA256,
+                                            (const guint8 *) contents, len);
+  if (g_strcmp0 (got_digest, want_digest) != 0)
+    return FALSE;
+
+  memcpy (out, contents, 32);
+  return TRUE;
+}
+
 static void
 on_581a_firmware_version (FpDevice *dev, gchar *firmware,
                           gpointer user_data, GError *error)
@@ -723,13 +755,27 @@ on_581a_psk_read (FpDevice *dev, gboolean success, guint32 flags,
         }
       else
         {
-          self->psk_mismatch = TRUE;
-          g_strlcpy (self->psk_digest, digest, sizeof (self->psk_digest));
-          fp_warn ("581a: sensor PSK digest %s is not a known key; the sensor "
-                   "holds a random per-device PSK. Re-key it with the "
-                   "provisioning tool from the goodix-fingerprint-drivers "
-                   "repository (or extract the Windows-provisioned key); "
-                   "trying the default key anyway", digest);
+          guint8 recovered[32];
+
+          if (goodix_581a_load_recovered_psk (digest, recovered))
+            {
+              goodix_set_tls_psk (dev, recovered, sizeof (recovered));
+              self->psk_mismatch = FALSE;
+              self->psk_digest[0] = '\0';
+              fp_warn ("581a: using the recovered per-device PSK from %s "
+                       "(SHA256 matches the sensor digest)",
+                       GOODIX_581A_PSK_FILE);
+            }
+          else
+            {
+              self->psk_mismatch = TRUE;
+              g_strlcpy (self->psk_digest, digest, sizeof (self->psk_digest));
+              fp_warn ("581a: sensor PSK digest %s is not a known key and no "
+                       "matching recovered key is present at %s. The sensor "
+                       "holds a random per-device PSK; recover it read-only or "
+                       "re-key it. Trying the default key anyway",
+                       digest, GOODIX_581A_PSK_FILE);
+            }
         }
     }
   else
