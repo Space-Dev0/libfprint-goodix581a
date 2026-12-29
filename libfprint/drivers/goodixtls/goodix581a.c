@@ -29,6 +29,10 @@ struct _FpiDeviceGoodixTls581a
   FpiDeviceGoodixTls5xx parent;
 
   GoodixTls5xxPix *calibration_img;
+  /* Last finger-free reference, kept across activations. */
+  GoodixTls5xxPix *clean_img;
+  guint baseline_retries;
+  gboolean baseline_retry_pending;
   FpiSsm *scan_ssm;
   guint activate_retries;
   guint spi_reset_retries;
@@ -938,6 +942,7 @@ dev_activate (FpImageDevice *img_dev)
   FpiDeviceGoodixTls581a *self = FPI_DEVICE_GOODIXTLS581A (dev);
 
   self->activate_retries = 0;
+  self->baseline_retries = 0;
   self->spi_reset_retries = 0;
   self->psk_mismatch = FALSE;
   self->psk_digest[0] = '\0';
@@ -946,6 +951,30 @@ dev_activate (FpImageDevice *img_dev)
   goodix_581a_reset_payloads (self);
   fpi_ssm_start (fpi_ssm_new (dev, activate_run_state, ACTIVATE_NUM_STATES),
                  activate_complete);
+}
+
+/* An untouched pad averages about 2700-2750 on the unit this was measured on,
+ * a touched one 1750-2150. Using a touched frame as the reference subtracts
+ * the ridges and corrupts every scan of the session.
+ */
+#define GOODIX_581A_CLEAN_BASELINE_MIN 2600.0
+#define GOODIX_581A_BASELINE_RETRY_MS 150
+#define GOODIX_581A_BASELINE_MAX_RETRIES 100
+
+static double
+goodix_581a_frame_mean (const GoodixTls5xxPix *frame)
+{
+  double sum = 0.0;
+  guint n = 0;
+
+  for (guint i = 0; i < GOODIX_581A_FRAME_SIZE; i++)
+    if (frame[i] != 0)
+      {
+        sum += frame[i];
+        n++;
+      }
+
+  return n ? sum / n : 0.0;
 }
 
 static void
@@ -984,6 +1013,45 @@ on_581a_calib_read (FpDevice *dev, guint8 *data, guint16 length,
    * captures. The image callback subtracts this baseline before filtering.
    */
   goodix_581a_decode_frame (self->calibration_img, length, data, 0, 4);
+
+  const gsize frame_bytes = GOODIX_581A_FRAME_SIZE * sizeof (GoodixTls5xxPix);
+  const double mean = goodix_581a_frame_mean (self->calibration_img);
+
+  if (mean < GOODIX_581A_CLEAN_BASELINE_MIN)
+    {
+      if (self->clean_img)
+        {
+          g_message ("581a: finger on the sensor at start (reference %.1f); "
+                     "reusing the last clean reference", mean);
+          memcpy (self->calibration_img, self->clean_img, frame_bytes);
+          fpi_ssm_next_state (ssm);
+          return;
+        }
+
+      g_clear_pointer (&self->calibration_img, g_free);
+      if (self->baseline_retries++ >= GOODIX_581A_BASELINE_MAX_RETRIES)
+        {
+          fpi_ssm_mark_failed (ssm,
+                               g_error_new (G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
+                                            "581a: no clean reference image "
+                                            "(last mean %.1f); keep the sensor "
+                                            "clear when starting", mean));
+          return;
+        }
+      if (self->baseline_retries == 1)
+        g_message ("581a: finger on the sensor at start (reference %.1f); "
+                   "waiting for it to be lifted", mean);
+      self->baseline_retry_pending = TRUE;
+      fpi_ssm_jump_to_state_delayed (ssm, SCAN_581A_CALIBRATE,
+                                     GOODIX_581A_BASELINE_RETRY_MS);
+      return;
+    }
+
+  if (self->baseline_retries > 0)
+    g_message ("581a: sensor is clear (reference %.1f)", mean);
+  if (!self->clean_img)
+    self->clean_img = g_malloc (frame_bytes);
+  memcpy (self->clean_img, self->calibration_img, frame_bytes);
 
   fp_dbg ("581a: Ambient baseline acquired successfully!");
   fpi_ssm_next_state (ssm);
@@ -1311,6 +1379,7 @@ scan_581a_run_state (FpiSsm *ssm, FpDevice *dev)
   switch (fpi_ssm_get_cur_state (ssm))
     {
     case SCAN_581A_CALIBRATE:
+      self->baseline_retry_pending = FALSE;
       if (self->calibration_img)
         {
           fpi_ssm_next_state (ssm);
@@ -1392,6 +1461,11 @@ dev_581a_deactivate (FpImageDevice *img_dev)
     {
       FpiSsm *ssm = self->scan_ssm;
       self->scan_ssm = NULL;
+      if (self->baseline_retry_pending)
+        {
+          self->baseline_retry_pending = FALSE;
+          fpi_ssm_cancel_delayed_state_change (ssm);
+        }
       fpi_ssm_mark_failed (ssm, g_error_new (G_IO_ERROR, G_IO_ERROR_CANCELLED, "Device deactivated"));
     }
 
@@ -1417,6 +1491,7 @@ fpi_device_goodixtls581a_finalize (GObject *object)
   FpiDeviceGoodixTls581a *self = FPI_DEVICE_GOODIXTLS581A (object);
 
   g_clear_pointer (&self->calibration_img, g_free);
+  g_clear_pointer (&self->clean_img, g_free);
 
   G_OBJECT_CLASS (fpi_device_goodixtls581a_parent_class)->finalize (object);
 }
